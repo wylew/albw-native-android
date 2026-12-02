@@ -143,10 +143,11 @@ static int hud_init(int sc) {
  * the bottom screen on door transitions, and a copy taken then shows a dark icon until the next one.
  * X: the game opens the X button only later in the story; until then its place above Y is plain
  * wood. So whenever the Y slot reads cleanly the X place is checked too: a button there shows the X
- * circle (and copies its icon), plain wood hides it (a save from before the unlock, too). */
+ * circle (and copies its icon), plain wood hides it (a save from before the unlock, too). The wood
+ * points sit to the right of each button: above Y (289, 90) is inside the X button once X is open. */
 static const int16_t HUD_SLOT_PT[HUD_N][6][2] = {
-    {{289, 158}, {269, 138}, {309, 138}, {289, 118}, {316, 138}, {289, 90}},   /* Y */
-    {{289, 94}, {269, 74}, {309, 74}, {289, 54}, {316, 74}, {262, 74}},       /* X (the rupees above it) */
+    {{289, 158}, {269, 138}, {309, 138}, {289, 118}, {316, 138}, {316, 160}},  /* Y */
+    {{289, 94}, {269, 74}, {309, 74}, {289, 54}, {316, 74}, {316, 52}},       /* X */
 };
 static int hud_brownish(const uint8_t *p) { return p[0] > p[1] + 6 && p[1] > p[2] + 4 && p[2] < 30; }
 /* 1: the slot's button and wood are there and held still; *still: nothing changed since the last check */
