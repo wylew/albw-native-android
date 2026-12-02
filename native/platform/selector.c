@@ -6,9 +6,12 @@
  * graphic (native/platform/assets/grid-selector.png, embedded by selector_img.h) drawn as an
  * overlay on the bottom screen's image, not a pointer. The page is recognised from pixels of the
  * bottom screen: Gear (red frame), Items (tan grid), a dungeon map (blue-grey frame), the world map
- * (orange scroll top left; with the bell button bottom left once Link has the bell: its yellow
- * icon), else another page with
- * controls of its own (the bell's warp menu), where the D-pad and A go to the game. Targets are in 3DS bottom
+ * (orange scroll top left; with the bell button bottom left once Link has the bell: told by the
+ * tab layout, the Gear / Items seam at x 159..160 gone - not the icon's colour, which an HD texture
+ * pack shades), else another page with
+ * controls of its own (the bell's warp menu), where the D-pad and A go to the game. The X item slot
+ * (above Y) is a target only while the page shows it (X unlocked: its dark button at 269, 74).
+ * Targets are in 3DS bottom
  * screen pixels (320 x 240, origin top left), measured on the game's pages. */
 #include "selector_img.h"
 
@@ -19,12 +22,14 @@ static const char *SEL_VS =
     "void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); uv = uvr.xy + p * uvr.zw;\n"
     "  gl_Position = vec4(rect.xy + p * rect.zw, 0, 1); }\n";
 
-typedef struct { int16_t x, y, w, h; uint8_t native; } SelTarget;   /* centre, size; native: the game draws its own cursor there */
+typedef struct { int16_t x, y, w, h; uint8_t native, xslot; } SelTarget;   /* centre, size; native: the game draws its own cursor there;
+                                                                              xslot: the X item slot, only once the game shows it */
 
 static const SelTarget SEL_MAP[] = {
     {22, 20, 40, 40},                        /* + (pins) */
     {22, 142, 36, 40},                       /* pin counter */
     {288, 135, 46, 46},                      /* Y item slot */
+    {288, 74, 46, 46, 0, 1},                 /* X item slot (once X is unlocked) */
     {80, 226, 156, 26}, {240, 226, 156, 26}, /* Gear / Items tabs */
 };
 /* the map page once Link has the bell (Irene's weather-vane warp): a bell button bottom left, the
@@ -33,6 +38,7 @@ static const SelTarget SEL_MAP_BELL[] = {
     {22, 20, 40, 40},                        /* + (pins) */
     {22, 142, 36, 40},                       /* pin counter */
     {288, 135, 46, 46},                      /* Y item slot */
+    {288, 74, 46, 46, 0, 1},                 /* X item slot */
     {28, 226, 52, 26},                       /* bell */
     {124, 226, 124, 26}, {255, 226, 128, 26}, /* Gear / Items tabs */
 };
@@ -40,6 +46,7 @@ static const SelTarget SEL_MAP_BELL[] = {
 static const SelTarget SEL_DUNGEON[] = {
     {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
     {288, 138, 46, 46},                                       /* Y item slot */
+    {288, 74, 46, 46, 0, 1},                                  /* X item slot */
     {80, 226, 156, 26}, {240, 226, 156, 26},                  /* Gear / Items tabs */
 };
 static const SelTarget SEL_ITEMS[] = {
@@ -48,6 +55,7 @@ static const SelTarget SEL_ITEMS[] = {
     {33, 117, 46, 44, 1}, {80, 117, 46, 44, 1}, {127, 117, 46, 44, 1}, {174, 117, 46, 44, 1}, {221, 117, 46, 44, 1},
     {33, 162, 46, 44, 1}, {80, 162, 46, 44, 1}, {127, 162, 46, 44, 1}, {174, 162, 46, 44, 1}, {221, 162, 46, 44, 1},
     {285, 135, 50, 50},                      /* Y item slot */
+    {285, 71, 50, 50, 0, 1},                 /* X item slot */
     {160, 226, 300, 26},                     /* Close */
 };
 static const SelTarget SEL_GEAR[] = {
@@ -72,19 +80,23 @@ static const struct { const SelTarget *t; int n; } SEL_PAGES[5] = {
 };
 
 static int g_sel_page, g_sel_idx, g_sel_on;
+static int g_sel_xopen;   /* the page shows the X item slot (X unlocked): its dark round button at (269, 74) */
 static int g_sel_x = 160, g_sel_y = 120;   /* last selected centre (kept across pages) */
 static int g_sel_touch;                    /* A held: touch at the target */
 static int g_sel_autotap;                  /* frames of a tap when moving onto a native-cursor target */
 static uint32_t g_sel_prev;
 static GLuint g_sel_tex;
 
-static int sel_active(void) { return g_layout_cfg.single_screen && g_layout_cfg.show_bottom && !g_ss_front; }
+/* not at the title / file select (no player yet, platform.c at_title): the file select has its own
+ * cursor, and its parchment passes for the Items page's tan grid */
+static int sel_active(void) { return g_layout_cfg.single_screen && g_layout_cfg.show_bottom && !g_ss_front && !at_title(); }
 
 static int sel_nearest(int page, int x, int y) {
     const SelTarget *t = SEL_PAGES[page].t;
     int best = 0;
     long bd = -1;
     for (int i = 0; i < SEL_PAGES[page].n; i++) {
+        if (t[i].xslot && !g_sel_xopen) continue;
         long dx = t[i].x - x, dy = t[i].y - y, d = dx * dx + dy * dy;
         if (bd < 0 || d < bd) { bd = d; best = i; }
     }
@@ -97,7 +109,7 @@ static int sel_step(int page, int cur, int dx, int dy) {
     int best = cur;
     long bs = -1;
     for (int i = 0; i < SEL_PAGES[page].n; i++) {
-        if (i == cur) continue;
+        if (i == cur || (t[i].xslot && !g_sel_xopen)) continue;
         long ax = t[i].x - t[cur].x, ay = t[i].y - t[cur].y;
         long along = ax * dx + ay * dy, side = dx ? ay : ax;
         if (along <= 4 || along * 17 < (side < 0 ? -side : side) * 10) continue;   /* ~60 degree cone */
@@ -169,17 +181,28 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
     static unsigned frame;
     if (frame++ % 10 == 0) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        uint8_t a[4] = {0}, b[4] = {0}, c[4] = {0}, d[4] = {0};   /* d: top-left corner */
+        uint8_t a[4] = {0}, b[4] = {0}, c[4] = {0}, c2[4] = {0}, d[4] = {0}, xb[4] = {0}, xw[4] = {0};   /* d: top-left corner */
         glReadPixels(300 * w / 320, h - 1 - 60 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, a);
         glReadPixels(160 * w / 320, h - 1 - 120 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b);
-        glReadPixels(28 * w / 320, h - 1 - 226 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);   /* bell icon: pure yellow */
+        /* the bell: not its icon's colour (an HD texture pack shades it), the tab layout: without the
+           bell a dark seam between Gear and Items at x 159..160; with it that spot is inside Gear */
+        glReadPixels((159 * w + w / 2) / 320, h - 1 - (226 * h + h / 2) / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+        glReadPixels((160 * w + w / 2) / 320, h - 1 - (226 * h + h / 2) / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c2);
+        /* the X slot (as hud_overlay.c): dark round button (269, 74), wood to its right (316, 74) */
+        glReadPixels((269 * w + w / 2) / 320, h - 1 - (74 * h + h / 2) / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, xb);
+        glReadPixels((316 * w + w / 2) / 320, h - 1 - (74 * h + h / 2) / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, xw);
         glReadPixels(5 * w / 320, h - 1 - 5 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, d);   /* map frame colour */
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
-        int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
+        /* the world map first, by its orange scroll top left: the Gear (300, 60) and Items (160, 120)
+           test pixels fall on the map picture and on the X item's icon there (a red boomerang read
+           as the Gear page's frame) */
+        int scroll = d[0] > 200 && d[1] > 140 && d[2] < 110;
+        int page = scroll ? ((c[0] >= 90 && c2[0] >= 90) ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP)
+                 : (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                  : (b[0] > 150 && b[1] > 120 && b[2] < 120) ? SEL_PAGE_ITEMS
                  : (d[2] > 140 && d[2] > d[0] + 10) ? SEL_PAGE_DUNGEON          /* blue-grey dungeon frame */
-                 : !(d[0] > 200 && d[1] > 140 && d[2] < 110) ? SEL_PAGE_OTHER   /* no orange map scroll: warp menu */
-                 : (c[0] > 230 && c[1] > 190 && c[2] < 60) ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP;
+                 : SEL_PAGE_OTHER;                                              /* no orange map scroll: warp menu */
+        g_sel_xopen = xb[0] >= 28 && xb[0] <= 75 && xb[1] <= 50 && xb[2] < 30 && xb[0] > xb[1] && xw[0] >= xb[0] + 18;
         if (page != g_sel_page && page == SEL_PAGE_OTHER) {
             g_sel_page = page;
         } else if (page != g_sel_page) {
