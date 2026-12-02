@@ -20,6 +20,7 @@
  * declarations, parameters as pointers. Verified against EU 00150A84-00150C70.
  * Note: HOT_TOP150 lists this function as "native" but no native definition exists in
  * native/{game,robust,sdk,gameplay,route}; the build uses the Ghidra version. Confidence: high. */
+#include <stdio.h>
 #include "framework.h"
 
 extern uint32_t data_006F6C44[]; /* sead::BufferedSafeString vtable */
@@ -42,6 +43,19 @@ int func_00150A84(int *self_p, int *name_p, int arg) {
     fw_SafeString *name = (fw_SafeString *)name_p;
     fw_FixedSafeString64 se;
     uint8_t flag;
+    if (!name || name->top < 0x10000u) {
+        /* PORT guard: a caller passed a name with no text (a null string pointer; seen with the
+         * Tornado Rod flipping an enemy; also a small bogus value, 0x70). The ARM reads through it too, so
+         * a caller's argument is wrong; skip the sound and log the caller to find it. */
+        static int logged;
+        if (logged < 8) {
+            logged++;
+            fprintf(stderr, "playSE: name without text (actor %p vtable %p name %p: %08x %08x) from %p\n", (void *)self,
+                    self ? (void *)(uintptr_t)FLD(self, 0, uint32_t) : NULL, (void *)name, name ? (unsigned)name->vtbl : 0,
+                    name ? (unsigned)name->top : 0, __builtin_return_address(0));
+        }
+        return 0;
+    }
     se.top = GPTR_OF(se.buf);
     se.size = 0x40;
     se.buf[0x3F] = 0;
