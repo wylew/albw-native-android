@@ -154,3 +154,15 @@ address (`0034E4B0`, 160be).
   the walker, `0064CB28` and `00650A24` have line info, so `break func_001EA96C.c:<line>` works;
   `watch -l *(unsigned char*)(<walker> + 0x3bae)` catches every mode change (walker address from
   `ALBW_WALK_TRACE`).
+
+## Painted wall rupees (MojRupeePaint, BOOT_LOG / README A20)
+
+Rupees painted on walls are their own actor, `MojRupeePaint` (registered by `005BE9E8`, factory
+`00604F00`, constructor `002403C4`; models `RupeePaint_green / _blue / _red`), not the item rupee
+(`001D7238` & co.). Each frame `00240104` (twin `0023F828`) places its collider at its position
+(+0x3D0) plus half its height (shape +0x58 x 0.5) along the wall's up axis (rotation from
+`004D7E0C`) and requests collisions with mask 0x4000: group 14, where Link's body collider lives
+while merged (normal Link: group 8). The pickup callback `002402C4` takes Link's body (collider
+kind 17) while `00556E64` (painting) holds and adds 1 / 5 / 20 rupees by colour (+0x4AC).
+Port bugs: the matrix buffer was 7 floats (9 needed) and the offset vector three separate locals
+used as one vec3 - the collider sat near the world origin and never met painting Link.
