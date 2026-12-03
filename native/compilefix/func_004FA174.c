@@ -3,6 +3,8 @@
  * in albw_s012 (callers read y / z from it) (the fragment "004FA420" Ghidra cut off ran on garbage registers:
  * the shield crashed, BOOT_LOG 144). Confidence: high. */
 #include "ghidra_types.h"
+#include <stdio.h>
+#include <stdint.h>
 
 extern int func_00115C54(float *param_1,float *param_2,float *param_3);
 extern int func_00115C70(float *param_1,float *param_2,float *param_3);
@@ -60,6 +62,18 @@ float func_004FA174(float *param_1,int param_2,int param_3,float *param_4,int pa
   local_50 = DAT_004fa4fc;
   iVar2 = *DAT_004fa504;
   pfVar1 = *(float **)(iVar2 + 0x1c);
+  if ((uintptr_t)param_4 < 0x10000u) {
+    /* PORT guard: the attacker position (param_4) is not a pointer (seen: 9, with hit kind 9, in a
+     * boss room, crashing in 00115C70). Log the caller to find the bad argument; use the player's
+     * position meanwhile (what this function uses for several hit kinds). */
+    static int logged;
+    if (logged < 8) {
+      logged++;
+      fprintf(stderr, "hitdir: attacker position %p is not a pointer (kind %d, param_2 %#x, param_5 %d, param_6 %d) from %p\n",
+              (void *)param_4, param_3, param_2, param_5, param_6, __builtin_return_address(0));
+    }
+    param_4 = pfVar1;
+  }
   switch(param_3) {
   case 5:
   case 0xb:
