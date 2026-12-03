@@ -20,3 +20,8 @@ const char *hdtex_cache_status(void);
 /* hdtex_fix.c: repairs a decoded pack image (RGBA, bottom row first) with a known mistake, in
  * place; the number of fixes applied (0: none known, or not the broken image) */
 int hdtex_fix_apply(uint64_t hash, int w, int h, int fmt, uint8_t *px, int pw, int ph);
+/* a fix that rebuilds glyphs from the game's own texture (FILL) wants its original: render.c hands
+ * the raw texture over at upload (decoded and kept here, keyed by hash); the fixes read it */
+int hdtex_fix_wants_original(uint64_t hash, int w, int h, int fmt);
+void hdtex_set_original(uint64_t hash, int w, int h, int fmt, const void *raw);
+const uint8_t *hdtex_original_rgba(uint64_t hash, int w, int h, int fmt);   /* RGBA, bottom row first, or NULL */

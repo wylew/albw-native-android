@@ -24,6 +24,12 @@
  *       LINE    {x0, y0, x1, y1} r d   a thick line with round ends, radius r
  *                                detail d = 0: part of the glyph's shape; else the alpha
  *                                inside is lowered to d (a socket, a seam, ...)
+ *       FILL    {x0, y0, sx, sy} {cw, ch, cols, rows} lo   a glyph sheet's grid (first cell's top
+ *                                left, cell stride, cell size, cells): every cell the pack left
+ *                                empty (mean alpha <= lo) that the game's own texture draws gets the
+ *                                game's glyph, scaled up and restyled (solid core, the pack's glow).
+ *                                Needs the original texture: render.c hands it over at upload
+ *                                (hdtex_set_original); without it the step does nothing.
  *   - what: a line for the log ("hdtex: fixed ...").
  * Find the rectangles by looking at the pack PNG next to the original texture (ALBW_TEX_DUMP_DIR
  * dumps the originals). */
@@ -34,7 +40,7 @@
 #include <string.h>
 #include "hdtex.h"
 
-enum { OP_END = 0, OP_EXPECT, OP_MOVE, OP_CLEAR, OP_COPY, OP_GLYPH, OP_DISC, OP_LINE };
+enum { OP_END = 0, OP_EXPECT, OP_MOVE, OP_CLEAR, OP_COPY, OP_GLYPH, OP_DISC, OP_LINE, OP_FILL };
 typedef struct { float x0, y0, x1, y1; } FRect;
 typedef struct {
     int op;
@@ -88,6 +94,13 @@ static const Fix FIXES[] = {
         {OP_DISC, IN_CELL(26, 5, 12.1f, 9.34f, 0, 0), NOR, 3.03f, 0},             /* head */
         {OP_LINE, IN_CELL(26, 5, 8.4f, 10.08f, 11.22f, 12.89f), NOR, 0.22f, 150},    /* seam head / collar */
         {OP_DISC, IN_CELL(26, 5, 11.66f, 8.3f, 0, 0), NOR, 0.78f, 150},          /* gem socket */
+    }},
+    /* the same sheet: the pack left 409 of the game's glyphs empty - the arrows (row 17 cells 3..6
+     * and the bold ones in row 25: a "To Miner's House" signpost showed no arrows), quotes, dashes,
+     * symbols, and the Greek / Cyrillic / kana the English game does not use. Every empty cell
+     * gets the game's own glyph, restyled. Runs after the two fixes above (their cells are full). */
+    {0xD8373A57FACBA0EAull, 512, 1024, 11, "ALBW 4K font: empty glyph cells filled from the game's font", {
+        {OP_FILL, {1, 1, 19, 25}, {18, 24, 26, 40}, 1.0f, 0},
     }},
 };
 
@@ -219,6 +232,62 @@ static const FixOp *glyph(uint8_t *px, int pw, int ph, float sx, float sy, const
     return s1;
 }
 
+/* the game's glyph sheet (RGBA, bottom row first, w x h): alpha at texel (x, y), top-left origin, bilinear */
+static float orig_alpha(const uint8_t *o, int w, int h, float x, float y) {
+    x -= 0.5f; y -= 0.5f;
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - ix, fy = y - iy, v[2][2];
+    for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++) {
+            int xx = ix + i, yy = iy + j;
+            v[j][i] = (xx < 0 || yy < 0 || xx >= w || yy >= h) ? 0 : o[((size_t)(h - 1 - yy) * w + xx) * 4 + 3] / 255.0f;
+        }
+    return (v[0][0] * (1 - fx) + v[0][1] * fx) * (1 - fy) + (v[1][0] * (1 - fx) + v[1][1] * fx) * fy;
+}
+static float smoothstepf(float a, float b, float x) { float t = clampf((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+/* FILL: the number of cells filled */
+static int fill(uint8_t *px, int pw, int ph, float sx, float sy, const FixOp *o, const uint8_t *orig, int w, int h) {
+    if (!orig) return 0;
+    int cols = (int)o->b.x1, rows = (int)o->b.y1, n = 0;
+    float cw = o->b.x0, ch = o->b.y0;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            float tx = o->a.x0 + c * o->a.x1, ty = o->a.y0 + r * o->a.y1;   /* the cell's top left, texels */
+            int ink = 0;   /* the game's glyph: any texel of real ink */
+            for (int y = 0; y < (int)ch && !ink; y++)
+                for (int x = 0; x < (int)cw; x++)
+                    if (orig_alpha(orig, w, h, tx + x + 0.5f, ty + y + 0.5f) > 0.5f) { ink = 1; break; }
+            if (!ink) continue;
+            FixOp e = {OP_EXPECT, {tx, ty, tx + cw, ty + ch}, {0, 0, 0, 0}, 0, o->p};
+            if (!expect(px, pw, ph, sx, sy, &e)) continue;   /* the pack has this glyph */
+            int x0, y0, x1, y1;
+            to_px(&e.a, sx, sy, pw, ph, &x0, &y0, &x1, &y1);
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) {
+                    /* the game's 4-bit glyph: white core (~15/15), an outline / shading ramp around it;
+                       the pack's style: solid core, a soft glow (~180) around */
+                    float a = orig_alpha(orig, w, h, (x + 0.5f) / sx, (y + 0.5f) / sy);
+                    float core = smoothstepf(0.62f, 0.80f, a), glow = 0.71f * smoothstepf(0.04f, 0.50f, a);
+                    float v = core > glow ? core : glow;
+                    uint8_t *d = pix(px, pw, ph, x, y);
+                    d[0] = d[1] = d[2] = 0;
+                    d[3] = (uint8_t)lroundf(v * 255.0f);
+                }
+            n++;
+        }
+    return n;
+}
+
+int hdtex_fix_wants_original(uint64_t hash, int w, int h, int fmt) {
+    for (size_t i = 0; i < sizeof FIXES / sizeof *FIXES; i++) {
+        const Fix *f = &FIXES[i];
+        if (f->hash != hash || f->w != w || f->h != h || f->fmt != fmt) continue;
+        for (size_t k = 0; k < sizeof f->ops / sizeof *f->ops; k++)
+            if (f->ops[k].op == OP_FILL) return 1;
+    }
+    return 0;
+}
+
 int hdtex_fix_apply(uint64_t hash, int w, int h, int fmt, uint8_t *px, int pw, int ph) {
     int done = 0;
     if (!px || w <= 0 || h <= 0) return 0;
@@ -231,7 +300,15 @@ int hdtex_fix_apply(uint64_t hash, int w, int h, int fmt, uint8_t *px, int pw, i
         for (; o->op == OP_EXPECT && ok; o++) ok = expect(px, pw, ph, sx, sy, o);
         if (!ok) continue;   /* not the broken image (fixed pack, or fixed already) */
         const FixOp *end = f->ops + sizeof f->ops / sizeof *f->ops;
+        int changed = 0, filled = 0;
         while (o < end && o->op != OP_END) {
+            if (o->op == OP_FILL) {
+                const uint8_t *orig = hdtex_original_rgba(hash, w, h, fmt);
+                filled += fill(px, pw, ph, sx, sy, o, orig, w, h);
+                o++;
+                continue;
+            }
+            changed = 1;
             if (o->op == OP_GLYPH) { o = glyph(px, pw, ph, sx, sy, o, end); continue; }
             if (o->op == OP_MOVE) move(px, pw, ph, sx, sy, o);
             else if (o->op == OP_CLEAR) {
@@ -241,7 +318,9 @@ int hdtex_fix_apply(uint64_t hash, int w, int h, int fmt, uint8_t *px, int pw, i
             } else if (o->op == OP_COPY) copy(px, pw, ph, sx, sy, o);
             o++;
         }
-        fprintf(stderr, "hdtex: fixed %s\n", f->what);
+        if (!changed && !filled) continue;   /* a FILL with nothing (left) to fill, or no original yet */
+        if (filled) fprintf(stderr, "hdtex: fixed %s (%d cells)\n", f->what, filled);
+        else fprintf(stderr, "hdtex: fixed %s\n", f->what);
         done++;
     }
     return done;

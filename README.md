@@ -448,7 +448,8 @@ Henriko Magnifico) anywhere under the textures folder: `$ALBW_TEXTURES_DIR`, els
   decoding (PNG or cache file), so a pack downloaded from its source works as is and its files stay
   untouched. Each fix is one table entry: the original texture (hash, size, format), `EXPECT` checks
   that recognise only the broken image (a corrected pack, or an image fixed already, is left
-  alone), then `MOVE` / `CLEAR` / `COPY` steps, or a new glyph drawn from circles and thick lines (`GLYPH`). Rectangles are in the original texture's texels, so
+  alone), then `MOVE` / `CLEAR` / `COPY` steps, a new glyph drawn from circles and thick lines (`GLYPH`), or
+  empty glyph cells filled from the game's own font (`FILL`). Rectangles are in the original texture's texels, so
   one entry serves every resolution of a pack; how to add one is described at the top of the file.
   Fixes so far:
   - ALBW 4K main font sheet (`D8373A57FACBA0EA`, 512x1024 A4): the message icon row lacks the
@@ -458,6 +459,11 @@ Henriko Magnifico) anywhere under the textures folder: `$ALBW_TEXTURES_DIR`, els
   - The same sheet's wand icon is drawn as a microphone. It is replaced by a wand drawn from shapes
     (`GLYPH` / `DISC` / `LINE`: solid inside, the pack's measured glow around), following the game's
     icon (handle, collar, head with a gem socket) at 0.74 scale so the glow fits the cell.
+  - The same sheet leaves 408 of the game's glyphs empty: the arrows (a "To Miner's House" signpost
+    showed none), quotes, dashes, symbols, and the Greek / Cyrillic / kana the English game does
+    not use. A `FILL` step gives every empty cell the game's own glyph, scaled up and restyled
+    (solid core, the pack's glow). It needs the original texture: `render.c` hands it to
+    `hdtex_set_original` at upload (decoded and kept per hash for the fixes that ask for it).
   An image evicted from the memory cache comes back from disk. `ALBW_HDTEX_CACHE=0` off this run.
 - Debug: `ALBW_HDTEX=0` off, `ALBW_HDTEX_LOG=1` logs every decode / cache read / build with its
   time. Not done: Import on the desktop (copy the files into the folder instead).
@@ -538,3 +544,4 @@ then commit.
 | 2026-12-02 | Boot stop A21: Tornado Rod on a Bubble enemy crashed (sound name's text pointer dropped by Ghidra in two Bubble states); playSE now skips and logs a name without text |
 | 2026-12-03 | Boot stop A22: boss fight crash (hit-direction wrapper 004FA13C passed seven arguments to the port's six-argument 004FA174); wrapper fixed, guard kept |
 | 2026-12-03 | Boot stop A23: hammer stake crash (the stake owner's SE_HammerStop_DOWN name never built: Ghidra stack slot); fixed, playSE guard also on 0014DBF4 |
+| 2026-12-03 | Pack fixes: FILL step, empty glyph cells of the ALBW 4K font filled from the game's own font (408 cells: arrows, quotes, symbols...). RP5: the Miner's House signpost shows its arrows |

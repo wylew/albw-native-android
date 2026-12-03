@@ -1223,6 +1223,7 @@ static void tex_upload(TexEnt *t) {
     t->hd = t->hd_pending = 0;
     if (!t->cube && hdtex_active()) {
         uint64_t hh = hdtex_cityhash64((const void *)t->addr, texfmt_size(t->fmt, t->w, t->h));
+        hdtex_set_original(hh, t->w, t->h, t->fmt, (const void *)t->addr);   /* a pack fix may rebuild from it */
         const uint8_t *px;
         int pw, ph;
         int r = hdtex_get(hh, t->w, t->h, t->fmt, &px, &pw, &ph);

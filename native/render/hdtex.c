@@ -27,6 +27,7 @@
 #include <time.h>
 #include <zlib.h>
 #include "hdtex.h"
+#include "texdecode.h"
 
 /* ------------------------------------------------------------------ CityHash64 v1.1 */
 static const uint64_t K0 = 0xc3a5c85c97cb3127ull, K1 = 0xb492b66fbe98f273ull, K2 = 0x9ae16a3b2f90404full;
@@ -670,6 +671,37 @@ const char *hdtex_cache_status(void) {
     cache_status_update();
     pthread_mutex_unlock(&g_mu);
     return g_cache_status;
+}
+
+/* original textures for the fixes that rebuild from them (hdtex_fix.c FILL): decoded RGBA kept per
+ * hash (a few at most; a replaced slot's image is not freed: a fix may still be reading it) */
+static pthread_mutex_t g_orig_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t hash; int w, h, fmt; uint8_t *rgba; } g_orig[4];
+static int g_orig_next;
+void hdtex_set_original(uint64_t hash, int w, int h, int fmt, const void *raw) {
+    if (!raw || w <= 0 || h <= 0 || !hdtex_fix_wants_original(hash, w, h, fmt)) return;
+    pthread_mutex_lock(&g_orig_mu);
+    for (int i = 0; i < 4; i++)
+        if (g_orig[i].rgba && g_orig[i].hash == hash && g_orig[i].w == w && g_orig[i].h == h && g_orig[i].fmt == fmt) {
+            pthread_mutex_unlock(&g_orig_mu);
+            return;
+        }
+    pthread_mutex_unlock(&g_orig_mu);
+    uint8_t *rgba = malloc((size_t)w * h * 4);
+    if (!rgba || tex_decode(fmt, raw, w, h, rgba)) { free(rgba); return; }
+    pthread_mutex_lock(&g_orig_mu);
+    int k = g_orig_next++ & 3;
+    g_orig[k].hash = hash; g_orig[k].w = w; g_orig[k].h = h; g_orig[k].fmt = fmt; g_orig[k].rgba = rgba;
+    pthread_mutex_unlock(&g_orig_mu);
+    fprintf(stderr, "hdtex: original kept for the fixes (%016llx %dx%d fmt %d)\n", (unsigned long long)hash, w, h, fmt);
+}
+const uint8_t *hdtex_original_rgba(uint64_t hash, int w, int h, int fmt) {
+    const uint8_t *r = NULL;
+    pthread_mutex_lock(&g_orig_mu);
+    for (int i = 0; i < 4; i++)
+        if (g_orig[i].rgba && g_orig[i].hash == hash && g_orig[i].w == w && g_orig[i].h == h && g_orig[i].fmt == fmt) r = g_orig[i].rgba;
+    pthread_mutex_unlock(&g_orig_mu);
+    return r;
 }
 
 int hdtex_get(uint64_t hash, int w, int h, int fmt, const uint8_t **px, int *pw, int *ph) {
