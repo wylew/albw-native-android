@@ -1752,6 +1752,14 @@ static int spec_enabled(void) {
 
 /* the fragment configuration of the next draw (same values upload_uniforms sends) */
 static int fog_bind(void);
+/* fog for this draw: PICA mode 5, not switched off in the Esc menu, a LUT bound. Not for the
+ * nw::font / nw::lyt rect program (HUD, menus, text): the layout code leaves the scene's fog mode
+ * on (its 0xE0 write has byte mask 2, EU 005638F0) and on the 3DS the panes come out unfogged; here
+ * they took the full fog colour (Tower of Hera: hearts, magic meter, area title black). PORT
+ * workaround until the pane depth is matched. */
+static int fog_active(void) {
+    return R.fog.mode == 5 && R.prog_id != RPROG_FONT_RECT && !(&g_dbg_fog_off && g_dbg_fog_off) && fog_bind();
+}
 static void spec_key(uint32_t *k) {
     memset(k, 0, SPEC_KEY_WORDS * sizeof *k);
     for (int i = 0; i < 6; i++) {
@@ -1770,7 +1778,7 @@ static void spec_key(uint32_t *k) {
     k[25] = (uint32_t)(at_on ? 1 : 0) | (uint32_t)(at_fn & 7) << 1;
     int t0type = (R.unit[0].type == 1 || R.unit[0].type == 4) ? 1 : R.unit[0].type == 3 ? 2 : 0;
     k[26] = (uint32_t)(R.tex_enable & 7) | (uint32_t)(R.tex2_tc1 ? 1 : 0) << 3 | (uint32_t)t0type << 4;
-    int fog_on = R.fog.mode == 5 && !(&g_dbg_fog_off && g_dbg_fog_off) && fog_bind();
+    int fog_on = fog_active();
     k[27] = (uint32_t)(fog_on ? 1 : 0) | (uint32_t)(R.fog.flip ? 1 : 0) << 1;
 }
 static void spec_key_fl(uint32_t *k) { fraglight_spec_key(k + 28); }
@@ -2131,7 +2139,7 @@ static void upload_uniforms(Program *p) {
     }
     if (SH_CHANGED(sh_at, at)) { rglUniform4iv(p->alpha, 1, at); memcpy(S->sh_at, at, sizeof at); }
     if (p->fog >= 0) {
-        int on = R.fog.mode == 5 && !(&g_dbg_fog_off && g_dbg_fog_off) && fog_bind();   /* Esc menu Debug > Fog */
+        int on = fog_active();   /* Esc menu Debug > Fog */
         GLint fg[2] = {on ? 5 : 0, R.fog.flip};
         if (SH_CHANGED(sh_fog, fg)) { rglUniform2i(p->fog, fg[0], fg[1]); memcpy(S->sh_fog, fg, sizeof fg); }
         if (on && SH_CHANGED(sh_fogc, R.fog.rgb)) { rglUniform3f(p->fog_color, R.fog.rgb[0], R.fog.rgb[1], R.fog.rgb[2]); memcpy(S->sh_fogc, R.fog.rgb, sizeof S->sh_fogc); }

@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
 #include "gptr.h"
 #include "../gameplay/gameplay.h"
 
@@ -69,6 +70,14 @@ uint32_t func_0010E3C4(void *dst, const void *src, uint32_t n); /* memcpy (nativ
  *   after the first virtual call) src->assure(); memcpy(dst, src->top, len); dst[len] = 0;
  * returns memcpy's r0. */
 static inline uint32_t fw_ss_copy(char *dst, const int32_t *bufsize, fw_SafeString *src) {
+    /* PORT guard (README A25): a name whose vtable word or text pointer was never stored (the
+     * Ghidra SafeString slip of A21 / A23) is copied as "" and logged instead of crashing */
+    if (!src || src->top < 0x10000u) {
+        fprintf(stderr, "ss_copy: bad name %p (%08x %08x) from %p\n", (void *)src,
+                src ? (unsigned)src->vtbl : 0u, src ? (unsigned)src->top : 0u, __builtin_return_address(0));
+        if (*bufsize > 0) dst[0] = 0;
+        return 0;
+    }
     fw_ss_assure(src);
     int32_t len = fw_ss_calc_len(GPTR_TO(const char, src->top));
     if (*bufsize <= len)
